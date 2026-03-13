@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BDIX FTP Radar</title>
+  <meta name="description" content="High-performance BDIX network diagnostic suite.">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { color-scheme: dark; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 4px; border: 2px solid #050505; }
+    ::-webkit-scrollbar-thumb:hover { background: #555; }
+
+    .glass-panel {
+      background: rgba(10, 10, 10, 0.85);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    
+    .hover-glow:hover { box-shadow: 0 0 40px rgba(255, 255, 255, 0.03), 0 4px 12px rgba(0, 0, 0, 0.5); }
+
+    @keyframes toast-enter { from { transform: translateY(20px) scale(0.95); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
+    @keyframes toast-exit { from { transform: translateY(0) scale(1); opacity: 1; } to { transform: translateY(20px) scale(0.95); opacity: 0; } }
+    .toast-anim-enter { animation: toast-enter 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .toast-anim-exit { animation: toast-exit 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    
+    @keyframes shrink-width { from { width: 100%; } to { width: 0%; } }
+    .animate-shrink { animation: shrink-width 3s linear forwards; }
+
+    @keyframes grid-flash {
+      0% { box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.3); background-color: rgba(34, 197, 94, 0.05); }
+      100% { box-shadow: inset 0 0 0 1px transparent; background-color: transparent; }
+    }
+    .flash-active { animation: grid-flash 0.6s ease-out; }
+  </style>
+</head>
+<body class="bg-[#050505] text-neutral-400 font-mono min-h-screen selection:bg-neutral-200 selection:text-black pb-16 overflow-x-hidden">
+
+  <div id="scanProgressBar" class="fixed top-0 left-0 h-1 bg-green-500 z-50 w-0 transition-all duration-300 shadow-[0_0_10px_rgba(34,197,94,0.8)]"></div>
+
+  <header class="glass-panel sticky top-0 z-40">
+    <div class="max-w-[1400px] mx-auto px-6 py-5 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
+      
+      <div class="flex flex-col gap-1">
+        <h1 class="text-xl text-neutral-100 tracking-tight font-bold uppercase flex items-center gap-3">
+          <span id="brandStatusIndicator" class="text-neutral-600 text-base">●</span> FTP_RADAR 
+        </h1>
+        <div id="networkInfo" class="text-[10px] tracking-widest text-neutral-600 uppercase">
+          INITIATING TRACE...
+        </div>
+      </div>
+      
+      <div class="flex items-center gap-3 w-full xl:w-auto flex-wrap">
+        <button onclick="toggleCmd()" class="flex-1 xl:w-56 flex items-center justify-between bg-[#111] hover:bg-[#1a1a1a] border border-white/10 hover:border-white/20 text-neutral-500 text-xs px-4 py-2.5 rounded-xl transition-colors active:scale-95 duration-150">
+          <span class="flex items-center gap-2">
+            <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103 10.5a7.5 7.5 0 0013.65 6.15z"></path></svg>
+            Search...
+          </span>
+          <kbd class="font-sans font-medium text-[10px] bg-white/5 border border-white/10 px-1.5 py-0.5 rounded shadow-sm">Ctrl+K</kbd>
+        </button>
+
+        <div class="hidden md:flex bg-[#111] border border-white/10 rounded-xl p-1">
+          <button id="viewGridBtn" class="px-3 py-1.5 bg-white/10 text-neutral-100 text-xs rounded-lg transition-all shadow-sm">GRID</button>
+          <button id="viewTableBtn" class="px-3 py-1.5 text-neutral-500 hover:text-neutral-300 text-xs rounded-lg transition-all">TABLE</button>
+        </div>
+
+        <button onclick="toggleAddNode()" class="text-neutral-400 border border-white/10 px-4 py-2.5 hover:bg-white/5 hover:text-white transition-all rounded-xl text-xs flex items-center gap-2">
+          + NODE
+        </button>
+
+        <button id="scanAllBtn" class="bg-[#111] text-green-500 border border-green-500/30 hover:bg-green-500/10 px-4 py-2.5 transition-all rounded-xl text-xs font-bold tracking-widest active:scale-95">
+          GLOBAL_SCAN
+        </button>
+
+        <button id="testAllBtn" class="bg-neutral-100 text-neutral-950 font-bold text-xs px-5 py-2.5 hover:bg-white hover:shadow-[0_0_20px_rgba(255,255,255,0.2)] rounded-xl transition-all active:scale-95 duration-150">
+          EXEC PAGE
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1400px] mx-auto px-6 pt-10">
+    <div class="flex flex-wrap items-center justify-between gap-4 text-[10px] tracking-widest text-neutral-500 mb-8 px-2">
+      <div class="flex gap-4 sm:gap-8 flex-wrap">
+        <span>DB_RECORDS: <span id="countTotal" class="text-neutral-200 font-bold">0</span></span>
+        <span>ONLINE: <span id="countOnline" class="text-green-500 font-bold">0</span></span>
+        <span>OFFLINE: <span id="countOffline" class="text-red-500 font-bold">0</span></span>
+        <span id="scanStatusLabel" class="text-yellow-500 animate-pulse hidden">PHASE: SCANNING...</span>
+      </div>
+      <div class="flex items-center gap-4">
+        <button id="exportCsvBtn" class="hover:text-green-400 active:scale-95 transition-all">[ CSV_DUMP ]</button>
+        <button id="exportM3uBtn" class="hover:text-blue-400 active:scale-95 transition-all">[ M3U_DUMP ]</button>
+      </div>
+    </div>
+
+    <div id="dataContainer" class="mb-12 relative"></div>
+    <div id="paginationContainer" class="pt-8 flex justify-center"></div>
+  </main>
+
+  <div id="addNodeModal" class="fixed inset-0 z-50 pointer-events-none flex items-center justify-center px-4 opacity-0 transition-opacity duration-200 ease-out hidden">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm pointer-events-auto" onclick="toggleAddNode()"></div>
+    <div class="relative w-full max-w-md bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-2xl transform scale-95 transition-transform duration-200 ease-out pointer-events-auto p-6">
+      <div class="flex justify-between items-center mb-6">
+        <h2 class="text-sm tracking-widest text-neutral-100 font-bold uppercase">Inject Custom Node</h2>
+        <button onclick="toggleAddNode()" class="text-neutral-500 hover:text-white">✕</button>
+      </div>
+      <form id="addNodeForm" class="flex flex-col gap-4 text-xs">
+        <div>
+          <label class="block text-neutral-500 mb-1 tracking-widest">SERVER URL</label>
+          <input type="url" id="newNodeUrl" required placeholder="http://10.16.100.20" class="w-full bg-[#1a1a1a] border border-white/10 text-neutral-200 px-4 py-3 rounded-xl focus:outline-none focus:border-green-500">
+        </div>
+        <div>
+          <label class="block text-neutral-500 mb-1 tracking-widest">DISPLAY NAME (OPTIONAL)</label>
+          <input type="text" id="newNodeName" placeholder="My Local Plex" class="w-full bg-[#1a1a1a] border border-white/10 text-neutral-200 px-4 py-3 rounded-xl focus:outline-none focus:border-green-500">
+        </div>
+        <div>
+          <label class="block text-neutral-500 mb-1 tracking-widest">CATEGORY</label>
+          <select id="newNodeCategory" class="w-full bg-[#1a1a1a] border border-white/10 text-neutral-200 px-4 py-3 rounded-xl focus:outline-none focus:border-green-500 appearance-none">
+            <option value="FTP">FTP</option>
+            <option value="TV">TV</option>
+            <option value="OTHERS">OTHERS</option>
+          </select>
+        </div>
+        <button type="submit" class="mt-4 bg-green-500/10 text-green-400 border border-green-500/20 hover:bg-green-500/20 font-bold px-4 py-3 rounded-xl transition-all active:scale-95">SAVE TO IDB</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="cmdPalette" class="fixed inset-0 z-50 pointer-events-none flex items-start justify-center pt-[12vh] sm:pt-[20vh] px-4 opacity-0 transition-opacity duration-200 ease-out">
+    <div id="cmdBackdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick="toggleCmd()"></div>
+    <div id="cmdContent" class="relative w-full max-w-2xl bg-[#0f0f0f] border border-white/10 rounded-2xl shadow-[0_0_0_1px_rgba(255,255,255,0.02),0_30px_60px_rgba(0,0,0,0.6)] transform scale-95 transition-transform duration-200 ease-out pointer-events-auto flex flex-col overflow-hidden">
+      <div class="flex items-center px-6 py-5 border-b border-white/5">
+        <svg class="text-neutral-500 mr-4" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103 10.5a7.5 7.5 0 0013.65 6.15z"></path></svg>
+        <input type="text" id="cmdInput" class="w-full bg-transparent text-lg text-neutral-200 placeholder-neutral-600 focus:outline-none" placeholder="Search IDB records...">
+        <kbd class="hidden sm:inline-block font-sans font-medium text-[10px] text-neutral-500 bg-white/5 px-2 py-1 rounded-md border border-white/10">ESC</kbd>
+      </div>
+      <div class="bg-[#0a0a0a] p-4 flex flex-wrap gap-3 text-xs">
+        <select id="categoryFilter" class="bg-[#111] border border-white/5 text-neutral-300 px-3 py-2 rounded-lg focus:outline-none cursor-pointer appearance-none">
+          <option value="all">TYPE: ALL</option>
+          <option value="FTP">TYPE: FTP</option>
+          <option value="TV">TYPE: TV</option>
+          <option value="OTHERS">TYPE: OTHERS</option>
+          <option value="FAVORITES">★ FAVORITES</option>
+          <option value="CUSTOM">■ CUSTOM</option>
+        </select>
+        <select id="statusFilter" class="bg-[#111] border border-white/5 text-neutral-300 px-3 py-2 rounded-lg focus:outline-none cursor-pointer appearance-none">
+          <option value="all">STATE: ALL</option>
+          <option value="online">STATE: ONLINE</option>
+          <option value="offline">STATE: OFFLINE</option>
+        </select>
+        <select id="sortSelect" class="bg-[#111] border border-white/5 text-neutral-300 px-3 py-2 rounded-lg focus:outline-none cursor-pointer appearance-none">
+          <option value="default">SORT: DEFAULT</option>
+          <option value="fastest">SORT: FASTEST</option>
+          <option value="online">SORT: ONLINE 1ST</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-6 right-6 flex flex-col gap-3 z-50 pointer-events-none"></div>
+
+  <script>
+    // --- 1. INDEXED_DB WRAPPER ---
+    const DB_NAME = 'FTPRadarDB';
+    const DB_VERSION = 1;
+    let db;
+
+    const idb = {
+      init: () => new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = e => {
+          const dbInstance = e.target.result;
+          if (!dbInstance.objectStoreNames.contains('nodes')) dbInstance.createObjectStore('nodes', { keyPath: 'id' });
+          if (!dbInstance.objectStoreNames.contains('prefs')) dbInstance.createObjectStore('prefs', { keyPath: 'key' });
+        };
+        req.onsuccess = e => { db = e.target.result; resolve(); };
+        req.onerror = () => reject(req.error);
+      }),
+      putNode: (node) => new Promise((resolve) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+      }),
+      putNodesBulk: (nodesArray) => new Promise((resolve) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        const store = tx.objectStore('nodes');
+        nodesArray.forEach(n => store.put(n));
+        tx.oncomplete = () => resolve();
+      }),
+      getAllNodes: () => new Promise((resolve) => {
+        const tx = db.transaction('nodes', 'readonly');
+        const req = tx.objectStore('nodes').getAll();
+        req.onsuccess = () => resolve(req.result);
+      }),
+      deleteNode: (id) => new Promise((resolve) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        tx.objectStore('nodes').delete(id);
+        tx.oncomplete = () => resolve();
+      }),
+      getPref: (key) => new Promise((resolve) => {
+        const tx = db.transaction('prefs', 'readonly');
+        const req = tx.objectStore('prefs').get(key);
+        req.onsuccess = () => resolve(req.result ? req.result.data : null);
+      }),
+      setPref: (key, data) => new Promise((resolve) => {
+        const tx = db.transaction('prefs', 'readwrite');
+        tx.objectStore('prefs').put({ key, data });
+        tx.oncomplete = () => resolve();
+      })
+    };
+
+    // --- APPLICATION STATE ---
+    let targets = [];
+    let currentView = 'grid';
+    let currentPage = 1;
+    const itemsPerPage = 48; 
+    let favorites = [];
+    let isCmdOpen = false;
+    let isAddNodeOpen = false;
+    let isScanningAll = false; 
+
+    // DOM Elements
+    const container = document.getElementById('dataContainer');
+    const paginationContainer = document.getElementById('paginationContainer');
+    const cmdPalette = document.getElementById('cmdPalette');
+    const cmdContent = document.getElementById('cmdContent');
+    const cmdInput = document.getElementById('cmdInput');
+    const statusFilter = document.getElementById('statusFilter');
+    const categoryFilter = document.getElementById('categoryFilter');
+    const sortSelect = document.getElementById('sortSelect');
+    const viewGridBtn = document.getElementById('viewGridBtn');
+    const viewTableBtn = document.getElementById('viewTableBtn');
+    const testAllBtn = document.getElementById('testAllBtn');
+    const scanAllBtn = document.getElementById('scanAllBtn');
+    const brandStatusIndicator = document.getElementById('brandStatusIndicator');
+
+    // Toasts
+    function showToast(title, message, type = 'info') {
+      const toast = document.createElement('div');
+      let colors = {
+        success: { border: 'border-green-500/50', text: 'text-green-400', bg: 'bg-green-500' },
+        error: { border: 'border-red-500/50', text: 'text-red-400', bg: 'bg-red-500' },
+        info: { border: 'border-blue-500/50', text: 'text-blue-400', bg: 'bg-blue-500' },
+        warning: { border: 'border-yellow-500/50', text: 'text-yellow-400', bg: 'bg-yellow-500' }
+      }[type];
+
+      toast.className = `bg-[#111] border border-white/5 ${colors.border} shadow-2xl flex flex-col min-w-[280px] max-w-[350px] rounded-xl overflow-hidden pointer-events-auto toast-anim-enter backdrop-blur-md`;
+      toast.innerHTML = `
+        <div class="p-4 flex flex-col gap-1">
+          <div class="font-bold text-[10px] tracking-widest uppercase ${colors.text}">${title}</div>
+          <div class="text-xs text-neutral-400 tracking-tight leading-relaxed">${message}</div>
+        </div>
+        <div class="h-[2px] w-full bg-transparent"><div class="h-full ${colors.bg} animate-shrink"></div></div>
+      `;
+      document.getElementById('toastContainer').appendChild(toast);
+      setTimeout(() => {
+        toast.classList.replace('toast-anim-enter', 'toast-anim-exit');
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    const scrambleChars = '!<>-_\\\\/[]{}—=+*^?#01X@';
+    function runScramble(element, finalHtml, rawTextContent) {
+      element.innerHTML = finalHtml;
+      const targetSpan = element.querySelector('.scramble-target');
+      if (!targetSpan) return;
+      let iteration = 0;
+      const interval = setInterval(() => {
+        targetSpan.innerText = rawTextContent.split('').map((char, index) => {
+          if (index < iteration) return char;
+          return scrambleChars[Math.floor(Math.random() * scrambleChars.length)];
+        }).join('');
+        if (iteration >= rawTextContent.length) clearInterval(interval);
+        iteration += 0.5; 
+      }, 25);
+    }
+
+    function renderSkeletons() {
+      let html = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">`;
+      for(let i=0; i<12; i++) {
+        html += `<div class="bg-[#0a0a0a] border border-white/5 rounded-2xl p-6 flex flex-col gap-5 h-[170px] animate-pulse">
+            <div class="flex justify-between items-center"><div class="w-16 h-5 bg-white/5 rounded-md"></div><div class="w-20 h-4 bg-white/5 rounded-md"></div></div>
+            <div><div class="w-2/3 h-5 bg-white/10 rounded-md mb-2"></div><div class="w-1/2 h-3 bg-white/5 rounded-md"></div></div>
+            <div class="flex gap-2 mt-auto"><div class="flex-1 h-8 bg-white/5 rounded-lg"></div><div class="w-16 h-8 bg-white/5 rounded-lg"></div></div>
+          </div>`;
+      }
+      container.innerHTML = html + `</div>`;
+    }
+
+    // --- ROBUST NETWORK FETCHER (SMARTER FALLBACKS) ---
+    async function fetchWithTimeout(resource, options = {}) {
+      const { timeout = 2500 } = options;
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), timeout);
+      const response = await fetch(resource, { ...options, signal: controller.signal });
+      clearTimeout(id);
+      return response;
+    }
+
+    async function fetchNetworkInfo() {
+      const netInfoEl = document.getElementById('networkInfo');
+      const updateUI = (ip, isp) => {
+        netInfoEl.innerHTML = `IP: <span class="text-neutral-300 font-bold">${ip}</span> <span class="mx-2 text-neutral-700">|</span> ISP: <span class="text-neutral-300 font-bold tracking-tight">${isp}</span>`;
+      };
+
+      const isValid = (val) => val && val.trim() !== '' && !val.toLowerCase().includes('unknown');
+
+      // Try 1: ipwho.is
+      try {
+        const res = await fetchWithTimeout('https://ipwho.is/');
+        const data = await res.json();
+        if (data.success && isValid(data.connection.isp)) return updateUI(data.ip, data.connection.isp);
+      } catch (e) {}
+
+      // Try 2: ipapi.co
+      try {
+        const res = await fetchWithTimeout('https://ipapi.co/json/');
+        const data = await res.json();
+        if (data.ip && isValid(data.org)) return updateUI(data.ip, data.org);
+      } catch (e) {}
+
+      // Try 3: db-ip.com
+      try {
+        const res = await fetchWithTimeout('https://api.db-ip.com/v2/free/self');
+        const data = await res.json();
+        if (data.ipAddress && isValid(data.org)) return updateUI(data.ipAddress, data.org);
+        else if (data.ipAddress) return updateUI(data.ipAddress, 'UNREGISTERED ISP');
+      } catch (e) {}
+
+      netInfoEl.innerHTML = `<span class="text-red-500 tracking-widest">NETWORK FETCH BLOCKED (ADBLOCK)</span>`;
+    }
+
+    viewGridBtn.addEventListener('click', () => setView('grid'));
+    viewTableBtn.addEventListener('click', () => setView('table'));
+    function setView(view) {
+      currentView = view;
+      if (view === 'grid') {
+        viewGridBtn.classList.add('bg-white/10', 'text-neutral-100'); viewGridBtn.classList.remove('text-neutral-500', 'bg-transparent');
+        viewTableBtn.classList.remove('bg-white/10', 'text-neutral-100'); viewTableBtn.classList.add('text-neutral-500', 'bg-transparent');
+      } else {
+        viewTableBtn.classList.add('bg-white/10', 'text-neutral-100'); viewTableBtn.classList.remove('text-neutral-500', 'bg-transparent');
+        viewGridBtn.classList.remove('bg-white/10', 'text-neutral-100'); viewGridBtn.classList.add('text-neutral-500', 'bg-transparent');
+      }
+      render();
+    }
+
+    function toggleCmd() {
+      isCmdOpen = !isCmdOpen;
+      if(isCmdOpen) {
+        cmdPalette.classList.remove('hidden'); void cmdPalette.offsetWidth;
+        cmdPalette.classList.remove('pointer-events-none');
+        cmdPalette.classList.replace('opacity-0', 'opacity-100');
+        cmdContent.classList.replace('scale-95', 'scale-100');
+        setTimeout(() => cmdInput.focus(), 50); 
+      } else {
+        cmdPalette.classList.replace('opacity-100', 'opacity-0');
+        cmdContent.classList.replace('scale-100', 'scale-95');
+        setTimeout(() => { cmdPalette.classList.add('pointer-events-none', 'hidden'); }, 200);
+      }
+    }
+
+    function toggleAddNode() {
+      const modal = document.getElementById('addNodeModal');
+      isAddNodeOpen = !isAddNodeOpen;
+      if(isAddNodeOpen) {
+        modal.classList.remove('hidden'); void modal.offsetWidth;
+        modal.classList.remove('pointer-events-none');
+        modal.classList.replace('opacity-0', 'opacity-100');
+        modal.children[1].classList.replace('scale-95', 'scale-100');
+      } else {
+        modal.classList.replace('opacity-100', 'opacity-0');
+        modal.children[1].classList.replace('scale-100', 'scale-95');
+        setTimeout(() => { modal.classList.add('pointer-events-none', 'hidden'); }, 200);
+      }
+    }
+
+    // --- DB & DATA INITIALIZATION ---
+    async function loadServerData() {
+      fetchNetworkInfo();
+      renderSkeletons(); 
+
+      try {
+        await idb.init();
+        
+        const storedFavs = await idb.getPref('favorites');
+        if(storedFavs) favorites = storedFavs;
+
+        const idbNodes = await idb.getAllNodes();
+        const idbMap = new Map(idbNodes.map(n => [n.url, n]));
+
+        const response = await fetch('./data.json');
+        if (!response.ok) throw new Error('Fetch failed');
+        const serverData = await response.json();
+        
+        let newTargets = [];
+        ['ftp', 'tv', 'others'].forEach(category => {
+          if(serverData[category]) {
+            serverData[category].forEach((url, idx) => {
+              if (idbMap.has(url)) {
+                newTargets.push(idbMap.get(url)); 
+                idbMap.delete(url); 
+              } else {
+                newTargets.push({
+                  id: `server-${category}-${idx}`,
+                  name: new URL(url).hostname || "Unknown Host",
+                  url: url, category: category.toUpperCase(),
+                  status: 'untested', latency: 0, isCustom: false
+                });
+              }
+            });
+          }
+        });
+
+        // Remainder in IDB are Custom Nodes
+        idbMap.forEach(node => { if(node.isCustom) newTargets.unshift(node); });
+
+        // Deduplicate
+        targets = newTargets.filter((v,i,a)=>a.findIndex(v2=>(v2.url===v.url))===i);
+
+        await idb.putNodesBulk(targets);
+
+        setTimeout(() => {
+          render();
+          showToast('SYSTEM READY', `Loaded ${targets.length} endpoints successfully.`, 'success');
+          
+          if (window.location.protocol === 'https:') {
+            showToast('HTTPS DETECTED', 'To test BDIX (HTTP) servers properly, change your URL bar to use http:// instead of https://', 'warning');
+          }
+        }, 300);
+
+      } catch (error) {
+        container.innerHTML = `<div class="col-span-full flex flex-col items-center justify-center py-24 text-neutral-500"><pre class="text-[10px] sm:text-xs mb-6 leading-tight text-red-500/40">      _____          _______       _       \n     |  __ \\        |__   __|     | |      \n     | |  | | __ _ _ __| | __ _ __| | __ _ \n     | |  | |/ _\` | '__| |/ _\` / __| |/ _\` |\n     | |__| | (_| | |  | | (_| \\__ \\ | (_| |\n     |_____/ \\__,_|_|  |_|\\__,_|___/_|\\__,_| </pre><p class="text-[10px] tracking-widest uppercase bg-red-500/10 text-red-400 px-4 py-2 rounded-lg border border-red-500/20">FATAL: data.json UNREACHABLE</p></div>`;
+      }
+    }
+
+    function updateStats() {
+      document.getElementById('countTotal').innerText = targets.length;
+      document.getElementById('countOnline').innerText = targets.filter(t => t.status === 'online').length;
+      document.getElementById('countOffline').innerText = targets.filter(t => t.status === 'offline').length;
+    }
+
+    // --- PING LOGIC ---
+    async function checkServer(url) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000); 
+      const startTime = performance.now();
+      try {
+        const targetUrl = new URL(url);
+        targetUrl.searchParams.append('cb', Date.now());
+        await fetch(targetUrl, { mode: 'no-cors', signal: controller.signal });
+        clearTimeout(timeoutId);
+        return { online: true, latency: Math.round(performance.now() - startTime) }; 
+      } catch (error) {
+        clearTimeout(timeoutId);
+        return { online: false, latency: 0 }; 
+      }
+    }
+
+    function updateBadgeDOM(target) {
+      const badgeContainer = document.getElementById(`status-badge-${target.id}`);
+      if (!badgeContainer) return;
+      const rawText = target.status === 'online' ? `[ON: ${target.latency}ms]` : (target.status === 'offline' ? `[OFFLINE]` : `[PING]`);
+      runScramble(badgeContainer, getStatusBadge(target), rawText);
+    }
+
+    async function handleTestClick(id) {
+      const target = targets.find(t => t.id === id);
+      if (!target) return;
+      target.status = 'testing';
+      updateBadgeDOM(target); 
+
+      const result = await checkServer(target.url);
+      target.status = result.online ? 'online' : 'offline';
+      target.latency = result.latency;
+      
+      updateBadgeDOM(target); 
+      updateStats();
+      idb.putNode(target); 
+    }
+
+    async function handleTestCurrentPage() {
+      if(isScanningAll) return showToast('SCAN RUNNING', 'Please wait for global scan to finish.', 'warning');
+      
+      const displayTargets = getFilteredAndSortedTargets().slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+      testAllBtn.innerText = "EXECUTING...";
+      testAllBtn.classList.add('opacity-50', 'pointer-events-none');
+      const gridEl = document.getElementById('renderGridTarget');
+      if (gridEl) { gridEl.classList.remove('flash-active'); void gridEl.offsetWidth; gridEl.classList.add('flash-active'); }
+
+      for (let i = 0; i < displayTargets.length; i += 10) {
+        const batch = displayTargets.slice(i, i + 10);
+        batch.forEach(t => { t.status = 'testing'; updateBadgeDOM(t); });
+        await Promise.all(batch.map(async (t) => {
+          const result = await checkServer(t.url);
+          t.status = result.online ? 'online' : 'offline';
+          t.latency = result.latency;
+          updateBadgeDOM(t);
+          idb.putNode(t); 
+        }));
+      }
+      testAllBtn.innerText = "EXEC PAGE";
+      testAllBtn.classList.remove('opacity-50', 'pointer-events-none');
+      updateStats();
+    }
+
+    // --- PHASED GLOBAL SCANNER ---
+    scanAllBtn.addEventListener('click', async () => {
+      if(isScanningAll) {
+        isScanningAll = false; 
+        return;
+      }
+      
+      isScanningAll = true;
+      scanAllBtn.innerHTML = `<span class="text-red-500">CANCEL_SCAN</span>`;
+      scanAllBtn.classList.replace('border-green-500/30', 'border-red-500/30');
+      brandStatusIndicator.classList.add('text-green-500', 'animate-pulse');
+      document.getElementById('scanStatusLabel').classList.remove('hidden');
+
+      const targetsToScan = getFilteredAndSortedTargets();
+      let completed = 0;
+      const batchSize = 15; 
+
+      for (let i = 0; i < targetsToScan.length; i += batchSize) {
+        if (!isScanningAll) break; 
+        const batch = targetsToScan.slice(i, i + batchSize);
+        batch.forEach(t => { t.status = 'testing'; updateBadgeDOM(t); });
+
+        await Promise.all(batch.map(async (t) => {
+          const result = await checkServer(t.url);
+          t.status = result.online ? 'online' : 'offline';
+          t.latency = result.latency;
+          updateBadgeDOM(t);
+          idb.putNode(t); 
+        }));
+
+        completed += batch.length;
+        const progressPercent = Math.round((completed / targetsToScan.length) * 100);
+        document.getElementById('scanProgressBar').style.width = `${progressPercent}%`;
+        document.getElementById('scanStatusLabel').innerText = `PHASE: ${completed}/${targetsToScan.length}`;
+        updateStats();
+
+        await new Promise(r => setTimeout(r, 400));
+      }
+
+      isScanningAll = false;
+      scanAllBtn.innerHTML = `GLOBAL_SCAN`;
+      scanAllBtn.classList.replace('border-red-500/30', 'border-green-500/30');
+      brandStatusIndicator.classList.remove('text-green-500', 'animate-pulse');
+      document.getElementById('scanProgressBar').style.width = `0%`;
+      document.getElementById('scanStatusLabel').classList.add('hidden');
+      
+      showToast('SCAN COMPLETE', `Processed ${completed} nodes.`, 'success');
+    });
+
+    // Custom Nodes
+    document.getElementById('addNodeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const url = document.getElementById('newNodeUrl').value;
+      let name = document.getElementById('newNodeName').value;
+      const category = document.getElementById('newNodeCategory').value;
+      try { const parsed = new URL(url); if(!name) name = parsed.hostname; } catch (err) { return showToast('ERROR', 'Invalid URL format.', 'error'); }
+
+      const newNode = { id: `custom-${Date.now()}`, name, url, category, status: 'untested', latency: 0, isCustom: true };
+      targets.unshift(newNode);
+      await idb.putNode(newNode);
+      
+      toggleAddNode(); e.target.reset(); render();
+      showToast('NODE INJECTED', 'Custom server saved to IDB.', 'success');
+    });
+
+    async function deleteCustomNode(id) {
+      targets = targets.filter(t => t.id !== id);
+      await idb.deleteNode(id);
+      render(); showToast('NODE DELETED', 'Custom server purged from IDB.', 'info');
+    }
+
+    async function toggleFavorite(id) {
+      if (favorites.includes(id)) favorites = favorites.filter(f => f !== id);
+      else favorites.push(id);
+      await idb.setPref('favorites', favorites);
+      
+      const btns = document.querySelectorAll(`.fav-btn-${id}`);
+      btns.forEach(btn => {
+        if(favorites.includes(id)) {
+          btn.classList.add('text-yellow-500'); btn.classList.remove('text-neutral-600', 'hover:text-neutral-400');
+          btn.innerHTML = `<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
+        } else {
+          btn.classList.remove('text-yellow-500'); btn.classList.add('text-neutral-600', 'hover:text-neutral-400');
+          btn.innerHTML = `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"></path></svg>`;
+        }
+      });
+    }
+
+    function copyUrl(url, btnId) {
+      navigator.clipboard.writeText(url);
+      const btn = document.getElementById(btnId);
+      if(btn) {
+        const ogText = btn.innerText; btn.innerText = 'COPIED'; btn.classList.add('text-green-400', 'bg-green-400/10');
+        setTimeout(() => { btn.innerText = ogText; btn.classList.remove('text-green-400', 'bg-green-400/10'); }, 1500);
+      }
+      showToast('CLIPBOARD', 'Address securely copied.', 'success');
+    }
+
+    exportM3uBtn.addEventListener('click', () => {
+      const tvServers = targets.filter(t => t.category === 'TV' && t.status === 'online');
+      if(!tvServers.length) return showToast('EXPORT ABORTED', 'No active TV nodes located.', 'error');
+      let m3u = "#EXTM3U\n"; tvServers.forEach(t => { m3u += `#EXTINF:-1, ${t.name} (${t.latency}ms)\n${t.url}\n`; });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([m3u], { type: 'audio/x-mpegurl' })); a.download = 'ftp_radar_tv.m3u'; a.click();
+    });
+
+    exportCsvBtn.addEventListener('click', () => {
+      const online = targets.filter(t => t.status === 'online');
+      if(!online.length) return showToast('EXPORT ABORTED', 'No online nodes found.', 'error');
+      let csv = "Name,URL,Category,Latency(ms)\n"; online.forEach(t => { csv += `"${t.name}","${t.url}","${t.category}",${t.latency}\n`; });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'ftp_radar.csv'; a.click();
+    });
+
+    function getStatusBadge(target) {
+      switch(target.status) {
+        case 'online': return `<span class="text-green-500 scramble-target tracking-widest">[ON: ${target.latency}ms]</span>`;
+        case 'offline': return `<span class="text-red-500 scramble-target tracking-widest">[OFFLINE]</span>`;
+        case 'testing': return `<span class="text-yellow-500 animate-pulse scramble-target tracking-widest">[PING]</span>`;
+        default: return `<span class="text-neutral-600 scramble-target tracking-widest">[IDLE]</span>`;
+      }
+    }
+
+    function getFilteredAndSortedTargets() {
+      const query = cmdInput.value.toLowerCase();
+      const statusFilterVal = statusFilter.value;
+      const categoryFilterVal = categoryFilter.value;
+      const sortVal = sortSelect.value;
+
+      let filtered = targets.filter(t => {
+        const matchesSearch = t.name.toLowerCase().includes(query) || t.url.toLowerCase().includes(query);
+        const matchesStatus = statusFilterVal === 'all' || t.status === statusFilterVal;
+        let matchesCategory = true;
+        if(categoryFilterVal === 'FAVORITES') matchesCategory = favorites.includes(t.id);
+        else if(categoryFilterVal === 'CUSTOM') matchesCategory = t.isCustom;
+        else if(categoryFilterVal !== 'all') matchesCategory = t.category === categoryFilterVal;
+        return matchesSearch && matchesStatus && matchesCategory;
+      });
+
+      if (sortVal === 'fastest') {
+        filtered.sort((a, b) => {
+          if (a.status !== 'online' && b.status !== 'online') return 0;
+          if (a.status === 'online' && b.status !== 'online') return -1;
+          if (a.status !== 'online' && b.status === 'online') return 1;
+          return a.latency - b.latency;
+        });
+      } else if (sortVal === 'online') filtered.sort((a, b) => (a.status === 'online' && b.status !== 'online' ? -1 : 1));
+      return filtered;
+    }
+
+    function render() {
+      if (targets.length === 0) return; 
+      const filtered = getFilteredAndSortedTargets();
+      const totalPages = Math.ceil(filtered.length / itemsPerPage);
+      if (currentPage > totalPages) currentPage = totalPages || 1; 
+      if (currentPage < 1) currentPage = 1;
+
+      const displayTargets = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+      let outputHTML = '';
+
+      if (displayTargets.length === 0) {
+        outputHTML = `<div class="col-span-full flex flex-col items-center justify-center py-24 text-neutral-600"><pre class="text-[10px] md:text-xs mb-6 leading-tight">      __  __ _       _             \n     |  \\/  (_)     (_)            \n     | \\  / |_ ___   _ _ __   __ _ \n     | |\\/| | / __| | | '_ \\ / _\` |\n     | |  | | \\__ \\ | | | | | (_| |\n     |_|  |_|_|___/ |_|_| |_|\\__, |\n                              __/ |\n                             |___/ </pre><p class="text-[10px] bg-white/5 px-4 py-2 rounded-lg tracking-widest uppercase">NO TARGETS</p></div>`;
+      } else if (currentView === 'grid') {
+        outputHTML = `<div id="renderGridTarget" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 rounded-2xl">`;
+        outputHTML += displayTargets.map(t => {
+          const isFav = favorites.includes(t.id);
+          const favIcon = isFav ? `<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>` : `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"></path></svg>`;
+          return `<div class="bg-[#0a0a0a] border ${t.isCustom ? 'border-purple-500/30' : 'border-white/5'} hover:border-white/10 hover-glow p-6 flex flex-col gap-4 transition-all duration-300 ease-out group rounded-2xl relative overflow-hidden">
+            <div class="flex justify-between items-center text-[10px]">
+              <div class="flex items-center gap-2.5">
+                <button onclick="toggleFavorite('${t.id}')" class="fav-btn-${t.id} ${isFav ? 'text-yellow-500' : 'text-neutral-600 hover:text-neutral-400'} transition-colors active:scale-90">${favIcon}</button>
+                <span class="${t.isCustom ? 'text-purple-400 bg-purple-500/10 border-purple-500/20' : 'text-neutral-400 bg-white/5 border-white/5'} px-2 py-0.5 border rounded-md uppercase tracking-widest font-sans font-medium shadow-inner">${t.isCustom ? 'CUSTOM' : t.category}</span>
+              </div>
+              <div id="status-badge-${t.id}">${getStatusBadge(t)}</div>
+            </div>
+            <div>
+              <h2 class="text-neutral-100 text-lg font-sans truncate font-bold tracking-tight mb-1" title="${t.name}">${t.name}</h2>
+              <a href="${t.url}" target="_blank" class="text-[11px] text-neutral-500 hover:text-green-400 truncate block transition-colors">${t.url}</a>
+            </div>
+            <div class="flex gap-2 mt-auto pt-2">
+              <button onclick="handleTestClick('${t.id}')" class="flex-1 text-[10px] tracking-widest font-sans font-medium text-neutral-300 bg-[#151515] hover:bg-white hover:text-black border border-white/5 hover:border-white py-2 rounded-lg transition-all active:scale-95 duration-150">PING</button>
+              <button id="copy-${t.id}" onclick="copyUrl('${t.url}', 'copy-${t.id}')" class="text-[10px] tracking-widest font-sans font-medium text-neutral-500 border border-white/5 hover:border-white/20 px-4 py-2 hover:bg-white/5 hover:text-neutral-200 rounded-lg transition-all active:scale-95 duration-150">CPY</button>
+              ${t.isCustom ? `<button onclick="deleteCustomNode('${t.id}')" class="text-[10px] text-red-500/50 hover:text-red-400 border border-white/5 hover:border-red-500/30 px-3 py-2 hover:bg-red-500/10 rounded-lg transition-all active:scale-95">DEL</button>` : ''}
+            </div></div>`}).join('');
+        outputHTML += `</div>`;
+      } else {
+        outputHTML = `<div id="renderGridTarget" class="overflow-x-auto border border-white/5 bg-[#0a0a0a] rounded-2xl shadow-sm"><table class="w-full text-left border-collapse whitespace-nowrap">
+            <thead><tr class="bg-[#111] border-b border-white/5 text-neutral-500 text-[10px] tracking-widest uppercase font-sans"><th class="px-6 py-4 font-medium w-10">FAV</th><th class="px-6 py-4 font-medium">NODE_ID</th><th class="px-6 py-4 font-medium">CLASS</th><th class="px-6 py-4 font-medium w-full">ADDRESS</th><th class="px-6 py-4 font-medium">STATE</th><th class="px-6 py-4 font-medium text-right">ACTION</th></tr></thead><tbody class="text-xs">
+              ${displayTargets.map(t => {
+                const isFav = favorites.includes(t.id);
+                const favIcon = isFav ? `<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>` : `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"></path></svg>`;
+                return `<tr class="border-b border-white/5 hover:bg-white/[0.03] transition-colors group"><td class="px-6 py-4 text-center"><button onclick="toggleFavorite('${t.id}')" class="fav-btn-${t.id} ${isFav ? 'text-yellow-500' : 'text-neutral-600 hover:text-neutral-400'} transition-colors active:scale-90">${favIcon}</button></td>
+                  <td class="px-6 py-4 text-neutral-200 font-sans font-bold max-w-[200px] truncate tracking-wide" title="${t.name}">${t.name} ${t.isCustom ? '<span class="text-[8px] text-purple-400 ml-1 border border-purple-500/30 px-1 rounded">C</span>' : ''}</td>
+                  <td class="px-6 py-4 text-[10px] tracking-widest"><span class="text-neutral-400 font-sans font-medium bg-white/5 px-2 py-0.5 border border-white/5 rounded-md uppercase shadow-inner">${t.category}</span></td>
+                  <td class="px-6 py-4"><a href="${t.url}" target="_blank" class="text-[11px] text-neutral-500 hover:text-green-400 truncate max-w-[300px] inline-block align-bottom transition-colors" title="${t.url}">${t.url}</a></td>
+                  <td class="px-6 py-4 text-[10px] tracking-widest" id="status-badge-${t.id}">${getStatusBadge(t)}</td>
+                  <td class="px-6 py-4 text-right flex justify-end gap-2 opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity">
+                    ${t.isCustom ? `<button onclick="deleteCustomNode('${t.id}')" class="text-[10px] text-red-500/50 hover:text-red-400 px-2 py-1.5 transition-colors">DEL</button>` : ''}
+                    <button id="copy-tbl-${t.id}" onclick="copyUrl('${t.url}', 'copy-tbl-${t.id}')" class="text-[10px] tracking-widest font-sans font-medium text-neutral-500 border border-white/5 hover:border-white/20 px-3 py-1.5 rounded-lg transition-all active:scale-95 duration-150">CPY</button>
+                    <button onclick="handleTestClick('${t.id}')" class="text-[10px] tracking-widest font-sans font-medium text-neutral-900 bg-neutral-200 hover:bg-white px-3 py-1.5 rounded-lg transition-all active:scale-95 duration-150">PING</button>
+                  </td></tr>`}).join('')}
+              </tbody></table></div>`;
+      }
+      container.innerHTML = outputHTML;
+      if (totalPages > 1) {
+        paginationContainer.innerHTML = `<div class="flex items-center gap-6 bg-[#0a0a0a] border border-white/5 p-1.5 rounded-xl shadow-sm text-xs font-sans tracking-widest uppercase">
+            <button onclick="changePage(-1)" class="px-4 py-2 rounded-lg ${currentPage === 1 ? 'text-neutral-700 pointer-events-none' : 'text-neutral-400 hover:bg-[#151515] hover:text-neutral-200 transition-all active:scale-95'}">PREV</button>
+            <span class="text-neutral-600 font-medium">PAGE <span class="text-neutral-200">${currentPage}</span> / <span class="text-neutral-200">${totalPages}</span></span>
+            <button onclick="changePage(1)" class="px-4 py-2 rounded-lg ${currentPage === totalPages ? 'text-neutral-700 pointer-events-none' : 'text-neutral-400 hover:bg-[#151515] hover:text-neutral-200 transition-all active:scale-95'}">NEXT</button></div>`;
+      } else paginationContainer.innerHTML = ''; 
+      updateStats();
+    }
+
+    function changePage(delta) { currentPage += delta; window.scrollTo({ top: 0, behavior: 'smooth' }); render(); }
+    function resetFilters() { currentPage = 1; render(); }
+
+    cmdInput.addEventListener('input', resetFilters);
+    statusFilter.addEventListener('change', resetFilters);
+    categoryFilter.addEventListener('change', resetFilters);
+    sortSelect.addEventListener('change', render);
+    testAllBtn.addEventListener('click', handleTestCurrentPage);
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); toggleCmd(); }
+      if (e.key === '/' && !isCmdOpen && !isAddNodeOpen && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); toggleCmd(); }
+      if (e.key === 'Escape' && isCmdOpen) { e.preventDefault(); toggleCmd(); }
+      if (e.key === 'Escape' && isAddNodeOpen) { e.preventDefault(); toggleAddNode(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { 
+        e.preventDefault(); 
+        if(isCmdOpen) { toggleCmd(); setTimeout(()=>handleTestCurrentPage(), 200); }
+        else handleTestCurrentPage(); 
+      }
+      if (!isCmdOpen && !isAddNodeOpen && document.activeElement.tagName !== 'INPUT') {
+        if (e.key === '[') changePage(-1); if (e.key === ']') changePage(1);
+      }
+    });
+
+    // Boot
+    loadServerData();
+  </script>
+</body>
+</html>
